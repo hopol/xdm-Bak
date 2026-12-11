@@ -1,5 +1,5 @@
-commit=c0f9b6c7146ed39e843cc91b2a2c2c86691d085e
-timestamp=2026-11-26T10:27:51Z
+commit=01cf3de18fd24ed5660c8a69fb30a6f7e1ead904
+timestamp=2026-12-11T17:39:08Z
 upstream_url=https://github.com/subhra74/xdm
 upstream_branch=master
-source_ref=9.0.12-6-gc0f9b6c
+source_ref=9.0.12-17-g01cf3de1
