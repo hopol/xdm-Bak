@@ -16,6 +16,7 @@ import xdm.capture.CaptureContext
 import xdm.capture.CaptureHandler
 import xdm.capture.ExtensionMessage
 import xdm.capture.MediaFilter
+import xdm.capture.PageTrackMessage
 import xdm.core.util.*
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -72,7 +73,7 @@ object BrowserIntegration {
         "safari-web-extension://"
     )
     private val stateChangingPaths =
-        setOf("/download", "/media", "/vid", "/batch", "/clear", "/clear-tab", "/tab-update", "/show", "/poll", "/preview")
+        setOf("/download", "/media", "/track", "/vid", "/batch", "/clear", "/clear-tab", "/tab-update", "/show", "/poll", "/preview")
 
     /** What [acquire] found when it tried to take ownership of [PORT]. */
     sealed interface Acquired {
@@ -208,6 +209,7 @@ object BrowserIntegration {
                 "/download" -> onDownloadMessage(context)
                 "/batch" -> onBatchMessage(context)
                 "/media" -> onMediaMessage(context)
+                "/track" -> decodeBody<PageTrackMessage>(context)?.let { CaptureHandler.onPageTracks(it) }
                 "/vid" -> onVideoDownloadMessage(context)
                 "/clear" -> CaptureContext.tracker.clear()
                 "/clear-tab" -> onClearTabMessage(context)
@@ -419,10 +421,7 @@ object BrowserIntegration {
             enabled = true,
             fileExts = AppContext.config.fileExtensions,
             blockedHosts = AppContext.config.blockedHosts,
-            // The extension matches these against the path's end: subtitles carry their dot, so
-            // "SRT" cannot match a path like "/insert".
-            requestFileExts = AppContext.config.videoExtensions +
-                (if (AppContext.config.detectSubtitles) MediaFilter.SUBTITLE_EXTENSIONS.map { ".$it" } else emptyList()),
+            requestFileExts = requestFileExts(AppContext.config.videoExtensions, AppContext.config.detectSubtitles),
             mediaTypes = MediaFilter.MEDIA_TYPES +
                 (if (AppContext.config.detectSubtitles) MediaFilter.SUBTITLE_TYPES else emptyList()),
             matchingHosts = emptyList(),
@@ -566,6 +565,15 @@ data class BatchMessageItem(
 
 /** The most links one batch takes, as the extension also enforces. */
 const val MAX_BATCH_ITEMS = 5000
+
+/**
+ * The path extensions `/sync` sends as `requestFileExts`: the user's video extensions, plus the
+ * subtitle ones while [detectSubtitles] is on. All go out without a dot: every extension version
+ * matches them as `"." + ext` against the path's end (request-watcher.js), so "SRT" still cannot
+ * match a path like "/insert", and a dotted ".SRT" would never match at all.
+ */
+fun requestFileExts(videoExtensions: List<String>, detectSubtitles: Boolean): List<String> =
+    videoExtensions + (if (detectSubtitles) MediaFilter.SUBTITLE_EXTENSIONS else emptyList())
 
 /**
  * The dialog's view of a [BatchMessage], checked again rather than trusting the sender: http(s) links

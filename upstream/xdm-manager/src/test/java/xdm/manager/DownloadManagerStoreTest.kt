@@ -7,12 +7,18 @@ package xdm.manager
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import xdm.capture.CaptureContext
+import xdm.capture.CaptureHost
+import xdm.capture.CapturedSubtitle
+import xdm.capture.CapturedVideoTracker
+import xdm.capture.StreamingVideoDisplayInfo
 import xdm.core.downloaders.DownloadError
 import xdm.core.downloaders.DownloadType
 import xdm.core.downloaders.HttpDownloadTaskInfo
 import xdm.core.downloaders.TaskInfoDB
 import xdm.core.downloaders.web.SegmentProgress
 import xdm.core.downloaders.web.SlotProgress
+import xdm.core.media.subtitle.Subtitles
 import xdm.core.network.http.HttpAuth
 import xdm.core.util.MovePhase
 import java.io.File
@@ -97,6 +103,69 @@ class DownloadManagerStoreTest {
         assertNull(dm.speedLimitOf(4), "back to the global limit")
     }
 
+    /** Captures a subtitle the page built, holding [text], and picks it as the video dialog would. */
+    private fun savePageSubtitle(text: String, srt: Boolean): Long {
+        CaptureContext.host = object : CaptureHost {
+            override val config = EngineContext.host.config
+            override val httpAuth = hooks.httpAuth
+            override fun destination(fileName: String?, url: String?, pageUrl: String?) = null to dir.absolutePath
+            override fun videoListChanged() {}
+            override fun offerVideo(videoId: Long, fileName: String, size: Long, contentType: String?) {}
+        }
+        val tracker = CapturedVideoTracker()
+        CaptureContext.tracker = tracker
+        val textFile = File(dir, "captured.txt").apply { writeText(text) }
+        val captured = CapturedSubtitle(
+            task = httpTask(50).copy(url = "blob:https://player.example/0b8f", fileName = "Show.en.vtt", maxPiece = 1),
+            display = StreamingVideoDisplayInfo(tabId = "7"),
+            format = Subtitles.Format.VTT,
+            language = "en",
+            textFile = textFile,
+        )
+        tracker.addSubtitle(captured)
+        val id = assertNotNull(dm.addVideoDownload(50, "Show.en.vtt", null, dir.absolutePath, convertToSrt = srt))
+        val deadline = System.currentTimeMillis() + 5_000
+        while (store.getById(id)?.status != RecordStatus.FINISHED && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        return id
+    }
+
+    private val vtt = "WEBVTT\n\n00:00:06.119 --> 00:00:09.792\nLook\n"
+
+    @Test
+    fun `a page-built subtitle is saved from its text, not downloaded`() {
+        val id = savePageSubtitle(vtt, srt = false)
+        val rec = assertNotNull(store.getById(id))
+        assertEquals(RecordStatus.FINISHED, rec.status, "finished without the engine")
+        assertEquals("Show.en.vtt", rec.fileName)
+        assertEquals(vtt, File(dir, "Show.en.vtt").readText(), "the page's text, as it was")
+        assertEquals(vtt.length.toLong(), rec.size)
+        assertEquals(listOf(File(dir, "Show.en.vtt").absolutePath), hooks.finished, "the finished-download actions ran")
+        assertFalse(dir.listFiles()!!.any { it.name.endsWith(".xdm-part") }, "no part file left")
+        assertTrue(taskDB.getHttpTask(id)!!.savedFromText, "never downloaded, so marked: no Restart")
+        assertFalse(ui.events.any { it.startsWith("complete") || it.startsWith("notified") }, "saved text finishes quietly")
+    }
+
+    @Test
+    fun `text the app saved is listed as a finished entry`() {
+        val source = File(dir, "work/sub.en.srt").apply { parentFile.mkdirs(); writeText("1\n00:00:01,000 --> 00:00:02,000\nHi\n") }
+        val id = assertNotNull(dm.saveText(httpTask(60).copy(fileName = "Song.en.srt", maxPiece = 1), source))
+        val deadline = System.currentTimeMillis() + 5_000
+        while (store.getById(id)?.status != RecordStatus.FINISHED && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(RecordStatus.FINISHED, store.getById(id)?.status)
+        assertEquals(source.readText(), File(dir, "Song.en.srt").readText(), "written to the target folder")
+        assertFalse(ui.events.any { it.startsWith("complete") || it.startsWith("notified") }, "no dialog or notification")
+    }
+
+    @Test
+    fun `a page-built subtitle is converted when Save as SRT is on`() {
+        val id = savePageSubtitle(vtt, srt = true)
+        val rec = assertNotNull(store.getById(id))
+        assertEquals("Show.en.srt", rec.fileName)
+        val srt = File(dir, "Show.en.srt").readText().removePrefix("\uFEFF")
+        assertTrue(srt.startsWith("1\r\n00:00:06,119 --> 00:00:09,792") || srt.startsWith("1\n00:00:06,119 --> 00:00:09,792"), srt)
+        assertEquals(File(dir, "Show.en.srt").length(), rec.size, "the size is the converted file's")
+    }
+
     @Test
     fun `nothing queued means no wake lock`() {
         dm.startHttpDownload(httpTask(3), runNow = false)
@@ -164,8 +233,13 @@ class DownloadManagerStoreTest {
         override fun moveProgress(id: Long, phase: MovePhase, progress: Int) {}
         override fun downloadFailed(id: Long, error: DownloadError) {}
         override fun spaceWarning(folder: String, needed: Long, free: Long, isTempFolder: Boolean) {}
-        override fun downloadCompleteDialog(id: Long, folder: String, fileName: String, fileSize: Long) {}
-        override fun downloadCompleteNotification(folder: String, fileName: String) {}
+        override fun downloadCompleteDialog(id: Long, folder: String, fileName: String, fileSize: Long) {
+            events.add("complete $id")
+        }
+
+        override fun downloadCompleteNotification(folder: String, fileName: String) {
+            events.add("notified $fileName")
+        }
     }
 
     private class RecordingHooks : PlatformHooks {
@@ -182,7 +256,11 @@ class DownloadManagerStoreTest {
 
         override fun usableSpace(folder: String): Long? = null
         override fun markDownloadedFile(file: File, source: DownloadSource) = true
-        override fun downloadFinished(path: String, type: DownloadType) {}
+        val finished = CopyOnWriteArrayList<String>()
+
+        override fun downloadFinished(path: String, type: DownloadType) {
+            finished.add(path)
+        }
         override fun downloadFailed(id: Long) {}
         override fun allDownloadsDone() {}
 

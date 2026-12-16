@@ -25,6 +25,7 @@ enum class RemixIcon(val codepoint: Int) {
     ARROW_DOWN_CIRCLE_LINE(0xea4a),
     ARROW_DOWN_S_LINE(0xea4e),
     ARROW_LEFT_LINE(0xea60),
+    ARROW_RIGHT_S_LINE(0xea6e),
     ARROW_UP_DOWN_FILL(0xea73),
     ARROW_UP_S_LINE(0xea78),
     BOOK_SHELF_LINE(0xf523),
@@ -82,6 +83,7 @@ enum class RemixIcon(val codepoint: Int) {
     MV_LINE(0xef87),
     NOTIFICATION_3_LINE(0xef94),
     NOTIFICATION_OFF_FILL(0xef9b),
+    NOTIFICATION_OFF_LINE(0xef9c),
     PAUSE_CIRCLE_LINE(0xefd6),
     PLAY_CIRCLE_LINE(0xf009),
     PROGRESS_2_FILL(0xf47c),
@@ -102,7 +104,6 @@ enum class RemixIcon(val codepoint: Int) {
     THUMB_UP_FILL(0xf206),
     TOGGLE_FILL(0xf218),
     TOGGLE_LINE(0xf219),
-    USER_HEART_FILL(0xf262),
     WIFI_LINE(0xf2c0),
     WINDOW_2_LINE(0xf2c4),
 }
